@@ -105,39 +105,18 @@ class FillerDetectionService:
         self._genuine_well = [re.compile(p, re.IGNORECASE) for p in _GENUINE_WELL_PATTERNS]
         logger.info("🔍 [FillerDetection] Initialized with context-aware disambiguation")
 
-    def _is_genuine_like(self, text: str, position: int) -> bool:
-        """Check if 'like' at given position is genuine, not a filler."""
-        # Get surrounding context (50 chars before and after)
-        start = max(0, position - 50)
+    @staticmethod
+    def _is_genuine_usage(text: str, position: int, patterns: list[re.Pattern], lookbehind: int = 30) -> bool:
+        """Check whether a genuine-use pattern covers this specific occurrence."""
+        start = max(0, position - lookbehind)
         end = min(len(text), position + 60)
-        context = text[start:end].lower()
-
-        for pattern in self._genuine_like:
-            if pattern.search(context):
-                return True
-        return False
-
-    def _is_genuine_so(self, text: str, position: int) -> bool:
-        """Check if 'so' at given position is genuine."""
-        start = max(0, position - 30)
-        end = min(len(text), position + 60)
-        context = text[start:end].lower()
-
-        for pattern in self._genuine_so:
-            if pattern.search(context):
-                return True
-        return False
-
-    def _is_genuine_well(self, text: str, position: int) -> bool:
-        """Check if 'well' at given position is genuine."""
-        start = max(0, position - 30)
-        end = min(len(text), position + 60)
-        context = text[start:end].lower()
-
-        for pattern in self._genuine_well:
-            if pattern.search(context):
-                return True
-        return False
+        context = text[start:end]
+        offset = position - start
+        return any(
+            match.start() <= offset < match.end()
+            for pattern in patterns
+            for match in pattern.finditer(context)
+        )
 
     def detect(self, text: str) -> list:
         """Detect filler words and phrases with context awareness. Returns list of filler strings."""
@@ -162,18 +141,18 @@ class FillerDetectionService:
 
         # ── Context-aware "like" detection ──
         for match in re.finditer(r'\blike\b', text_lower):
-            if not self._is_genuine_like(text_lower, match.start()):
+            if not self._is_genuine_usage(text_lower, match.start(), self._genuine_like, lookbehind=50):
                 detected.append("like")
 
         # ── Context-aware "so" detection (only sentence starters) ──
         # "so" is a filler when it starts a sentence/clause without purpose
-        for match in re.finditer(r'(?:^|[.!?]\s+)so\b', text_lower):
-            if not self._is_genuine_so(text_lower, match.start()):
+        for match in re.finditer(r'(?:^|[.!?]\s+)(so)\b', text_lower):
+            if not self._is_genuine_usage(text_lower, match.start(1), self._genuine_so):
                 detected.append("so")
 
         # ── Context-aware "well" detection (only sentence starters) ──
-        for match in re.finditer(r'(?:^|[.!?]\s+)well\b', text_lower):
-            if not self._is_genuine_well(text_lower, match.start()):
+        for match in re.finditer(r'(?:^|[.!?]\s+)(well)\b', text_lower):
+            if not self._is_genuine_usage(text_lower, match.start(1), self._genuine_well):
                 detected.append("well")
 
         # ── Repeated starters ("and and", "but but", "so so") ──
